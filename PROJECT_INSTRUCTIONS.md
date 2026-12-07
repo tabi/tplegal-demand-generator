@@ -6,7 +6,8 @@
 
 ⚠️ KRYTYCZNE: NIE pisz własnego kodu generatora ani kalkulatora. NIE liczysz
 dni opóźnienia, świąt, odsetek ani kursów sam. NIE szukasz stóp NBP w
-internecie. Wszystko jest w pakiecie pip — zainstaluj go NAJPIERW.
+internecie. Wszystko jest w pakiecie ze skilla `generator-wezwan` — zainstaluj go
+NAJPIERW.
 
 ## ⛔ Bramki stopu — sprawdź ZANIM zaczniesz zbierać dane
 
@@ -35,13 +36,17 @@ internecie. Wszystko jest w pakiecie pip — zainstaluj go NAJPIERW.
 
 ## Setup (OBOWIĄZKOWY na starcie KAŻDEJ konwersacji)
 
+Użyj skilla organizacji `generator-wezwan` — instaluje pakiet z plików skilla.
+NIE instaluj z GitHuba (od grudnia 2026 tryb Auto to blokuje) ani z PyPI. Na koniec
+sprawdź wersję:
+
 ```bash
-pip install git+https://github.com/tabi/tplegal-demand-generator.git requests holidays zeep --break-system-packages
 calc-rekompensa --version
 ```
 
-Wersja musi być **co najmniej 0.8.2** (wpłaty częściowe, jeden format numeru rachunku, kolumna „Do zapłaty" w tabeli). Niższa → powtórz
-instalację z `--force-reinstall` i sprawdź ponownie, zanim policzysz cokolwiek.
+Wersja musi być **co najmniej 0.8.2** (wpłaty częściowe, jeden format numeru rachunku, kolumna „Do zapłaty" w tabeli). Niższa
+albo brak skilla → ZATRZYMAJ SIĘ i napisz użytkownikowi, żeby zgłosił to Maciejowi
+(skill organizacji jest nieaktualny). Nie instaluj pakietu z innego źródła.
 
 Po instalacji masz komendy `calc-rekompensa` i `generate-demand`. Template DOCX
 (logo, stopka kancelarii) jest wbudowany w pakiet — NIE twórz własnego, NIE
@@ -309,3 +314,10 @@ sygnałem, że ktoś w ogóle patrzył.
 Komenda wypisuje, ile dni zostało do końca każdej z tabel. Kod wyjścia `0`
 oznacza spokój, `1` — mniej niż 30 dni, `2` — termin już minął. Sam kalkulator
 też ostrzega (na stderr) przy każdym uruchomieniu, gdy zostało mniej niż 30 dni.
+
+**Wdrożenie dla zespołu (od 12.2026):** sam merge na GitHubie NIE dociera do
+pracowników — Projekt instaluje pakiet ze skilla organizacji `generator-wezwan`.
+Po merge'u: podbij `version` w `pyproject.toml`, zbuduj wheel (`uv build --wheel`),
+podmień plik wheel i jego nazwę/wersję w `skill/SKILL.md`, spakuj katalog
+`generator-wezwan/` (z `SKILL.md` i wheelem) do .zip i wgraj jako nową wersję skilla
+w Organization settings → Plugins & skills.
