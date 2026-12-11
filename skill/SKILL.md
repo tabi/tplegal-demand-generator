@@ -5,9 +5,9 @@ description: Narzędzia kancelarii Tabert Przyniczka do wezwań do zapłaty i re
 
 # Generator wezwań — narzędzia kancelarii
 
-Ten skill dostarcza gotowy pakiet `tplegal-demand-generator` **0.8.4** (ten sam kod co dotąd
-instalowany z GitHuba, commit `2f9963b`). Plik pakietu leży w katalogu tego skilla, obok tego
-`SKILL.md`: `tplegal_demand_generator-0.8.4-py3-none-any.whl`.
+Ten skill dostarcza gotowy pakiet `tplegal-demand-generator` **0.9.0** (ten sam kod co na `main`
+repozytorium `tplegal-demand-generator` w wersji 0.9.0). Plik pakietu leży w katalogu tego skilla, obok tego
+`SKILL.md`: `tplegal_demand_generator-0.9.0-py3-none-any.whl`.
 
 ## Instalacja — raz na rozmowę, zanim zaczniesz zbierać dane
 
@@ -16,17 +16,17 @@ ten plik — podstaw go jako `SKILL_DIR`:
 
 ```bash
 SKILL_DIR="/ścieżka/do/katalogu/tego/skilla"
-pip install "$SKILL_DIR/tplegal_demand_generator-0.8.4-py3-none-any.whl" requests holidays zeep
+pip install "$SKILL_DIR/tplegal_demand_generator-0.9.0-py3-none-any.whl" requests holidays zeep
 calc-rekompensa --version
 ```
 
 Jeśli nie znasz ścieżki katalogu, znajdź plik:
 
 ```bash
-find / -name 'tplegal_demand_generator-0.8.4-py3-none-any.whl' -not -path '*/proc/*' 2>/dev/null | head -1
+find / -name 'tplegal_demand_generator-0.9.0-py3-none-any.whl' -not -path '*/proc/*' 2>/dev/null | head -1
 ```
 
-Poprawny wynik: `calc-rekompensa (tplegal-demand-generator 0.8.4)`. Masz wtedy komendy
+Poprawny wynik: `calc-rekompensa (tplegal-demand-generator 0.9.0)`. Masz wtedy komendy
 `calc-rekompensa`, `generate-demand` i `check-rates`. Szablon wezwania (logo, stopka kancelarii)
 jest wbudowany w pakiet — nie twórz własnego, nie podawaj `--template`. Dalej pracujesz dokładnie
 według instrukcji Projektu „Generator wezwań” (kroki, bramki stopu, JSON).

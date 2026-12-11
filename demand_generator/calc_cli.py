@@ -14,7 +14,8 @@ Schemat JSON input:
                 "invoice_number": "FV/2024/001",
                 "gross": 12500.00,
                 "due_date": "2024-03-15",
-                "payment_date": "2024-06-20"
+                "payment_date": "2024-06-20",
+                "interest_paid_pln": 120.50   // opcjonalne: odsetki zapłacone (noty)
             }
         ],
         "lawsuit_date": "2026-04-15",   // opcjonalne
@@ -23,6 +24,7 @@ Schemat JSON input:
 """
 
 import json
+import re
 import sys
 import argparse
 from datetime import date
@@ -189,6 +191,73 @@ def _parse_payments(raw_payments, i: int) -> list[dict]:
     return payments
 
 
+INTEREST_PAID_KEY = "interest_paid_pln"
+
+
+def _looks_like_interest_paid(key) -> bool:
+    """Klucz, pod którym ktoś najpewniej podał odsetki zapłacone (noty)."""
+    norm = re.sub(r"[^a-z]", "", str(key).lower())
+    return ("interest" in norm and "paid" in norm) or "odset" in norm
+
+
+def _require_readable_interest_paid_keys(payload) -> None:
+    """Zapłacone odsetki pod nazwą/w miejscu, których parser nie czyta = błąd.
+
+    Bliźniak _require_readable_debtor_type_keys: po cichu pominięta nota to
+    wezwanie o odsetki zapłacone drugi raz — dokładnie zgłoszony defekt. Wynik
+    kalkulatora nazywa pole `interest_paid`, wejście `interest_paid_pln`, więc
+    pomyłka nazwy jest realna.
+    """
+    if not isinstance(payload, dict):
+        return
+    for key in payload:
+        if _looks_like_interest_paid(key):
+            print(
+                f"ERROR: {key!r} na najwyższym poziomie JSON-a — zapłacone odsetki "
+                "podaj przy fakturze, do której przypisano notę odsetkową "
+                f'("{INTEREST_PAID_KEY}" w pozycji "invoices").',
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    for i, inv in enumerate(payload.get("invoices") or []):
+        if not isinstance(inv, dict):
+            continue
+        for key in inv:
+            if key != INTEREST_PAID_KEY and _looks_like_interest_paid(key):
+                print(
+                    f"ERROR: Invoice #{i+1}: zapłacone odsetki pod nieczytanym kluczem "
+                    f'{key!r}. Kalkulator czyta wyłącznie "{INTEREST_PAID_KEY}" — popraw '
+                    "nazwę klucza, żeby odliczenie nie zostało po cichu pominięte. "
+                    "Jeśli to nie są odsetki zapłacone, usuń ten klucz.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+
+
+def _parse_interest_paid(raw_value, i: int) -> Decimal:
+    """Odsetki zapłacone przed wezwaniem (noty odsetkowe) z JSON-a; brak/null = 0.
+
+    Nieczytelna kwota kończy pracę — po cichu przyjęte 0 dałoby wezwanie
+    o odsetki, które dłużnik już zapłacił, czyli dokładnie zgłoszony defekt.
+    """
+    if raw_value is None:
+        return Decimal("0")
+    try:
+        if isinstance(raw_value, bool):
+            raise TypeError
+        value = Decimal(str(raw_value))
+        if not value.is_finite():  # NaN / Infinity przechodzą przez json.load
+            raise ValueError
+        return value
+    except (ValueError, TypeError, ArithmeticError):
+        print(
+            f"ERROR: Invoice #{i+1} invalid interest_paid_pln: {raw_value!r} "
+            "(oczekiwana liczba, np. 340.51)",
+            file=sys.stderr,
+        )
+        sys.exit(1)
+
+
 def main():
     parser = argparse.ArgumentParser(
         description="Kalkulator rekompensat i odsetek handlowych — Rekompensa.pl"
@@ -245,6 +314,8 @@ def main():
         print("ERROR: No invoices found in JSON (expected 'invoices' array)", file=sys.stderr)
         sys.exit(1)
 
+    _require_readable_interest_paid_keys(raw)
+
     invoices = []
     for i, inv in enumerate(invoices_raw):
         errors = []
@@ -299,6 +370,7 @@ def main():
             "due_date": due_date,
             "payment_date": payment_date,
             "payments": payments,
+            "interest_paid_pln": _parse_interest_paid(inv.get(INTEREST_PAID_KEY), i),
         })
 
     # Parsuj lawsuit_date
@@ -338,8 +410,9 @@ def main():
         print("   Spróbuj ponownie za kilka minut. Nie wpisuj kursu ręcznie.", file=sys.stderr)
         sys.exit(1)
     except ValueError as e:
-        # Wpłaty niespójne z fakturą (nadpłata, kwota ≤ 0) — nie ma bezpiecznej
-        # kwoty do wezwania, więc bez wyniku na stdout.
+        # Wpłaty niespójne z fakturą (nadpłata, kwota ≤ 0) albo zapłacone odsetki
+        # ponad naliczone — nie ma bezpiecznej kwoty do wezwania, więc bez wyniku
+        # na stdout.
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
 

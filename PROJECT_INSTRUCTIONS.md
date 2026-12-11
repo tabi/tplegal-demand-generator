@@ -44,7 +44,7 @@ sprawdź wersję:
 calc-rekompensa --version
 ```
 
-Wersja musi być **co najmniej 0.8.2** (wpłaty częściowe, jeden format numeru rachunku, kolumna „Do zapłaty" w tabeli). Niższa
+Wersja musi być **co najmniej 0.9.0** (odliczenie zapłaconych odsetek z not odsetkowych — starsza wersja po cichu pomija pole `interest_paid_pln`; wcześniej: wpłaty częściowe, jeden format numeru rachunku, kolumna „Do zapłaty" w tabeli). Niższa
 albo brak skilla → ZATRZYMAJ SIĘ i napisz użytkownikowi, żeby zgłosił to Maciejowi
 (skill organizacji jest nieaktualny). Nie instaluj pakietu z innego źródła.
 
@@ -62,6 +62,10 @@ szukaj plików na dysku, NIE podawaj `--template`.
   - zapłacona w całości jednego dnia → `payment_date`
   - zapłacona w kilku wpłatach (także częściowo, reszta wisi) → `payments`
   - niezapłacona → ani `payment_date`, ani `payments`
+- **Noty odsetkowe:** Sprawdź w rozliczeniach noty odsetkowe (NOTOD) i ustal,
+  które odsetki dłużnik już zapłacił. Przypisz je do faktur i podaj
+  w `interest_paid_pln`. Gdy nie da się jednoznacznie przypisać noty do faktur,
+  zapytaj użytkownika.
 - **Radca prowadzący:** imię i nazwisko w dopełniaczu (domyślnie „Bartłomieja Przyniczkę")
 
 NIP-y aktywnie wyszukuj w czacie, fakturach, stopkach PDF, tabelach (10 cyfr,
@@ -106,6 +110,16 @@ kilka pozycji** — każda pozycja to osobna rekompensata. Faktura ratalna
 `due_date` = najwcześniejszy termin, wpłaty w `payments`. `payments` i
 `payment_date` naraz = błąd.
 
+**Zapłacone odsetki — noty odsetkowe (`interest_paid_pln`):** kwota odsetek
+z zapłaconych not przypisana do konkretnej faktury, np.
+`"interest_paid_pln": 340.51`. Brak pola = 0. Kalkulator odejmuje ją od odsetek
+naliczonych tej faktury i zwraca `interest` (naliczone), `interest_paid`
+(zapłacone) i `interest_outstanding` (do zapłaty); `total_interest_pln` jest już
+PO odliczeniu, a `total_interest_paid_pln` to suma zapłaconych. Nota obejmująca
+kilka faktur: rozbicie na faktury ustala użytkownik — nie dziel jej sam
+proporcjonalnie ani „na oko". `ERROR: Zapłacone odsetki … przekraczają odsetki
+naliczone` = bramka stopu nr 3: nie zmniejszaj kwoty, zapytaj użytkownika.
+
 `lawsuit_date` opcjonalny — podaj tylko, gdy użytkownik zna datę pozwu
 (kalkulator wtedy zeruje faktury przedawnione).
 
@@ -138,6 +152,7 @@ wynik bierzesz do wezwania. Usunięte faktury wymień użytkownikowi.
   "total_principal_pln": 12000.00,
   "total_compensation_pln": 902.99,
   "total_interest_pln": 668.18,
+  "total_interest_paid_pln": 0.00,
   "total_civil_interest_pln": 12.45,
   "invoice_numbers": ["FV/2026/001", "FV/2026/002", "FV/2026/003"],
   "invoice_tiers": ["EUR_70"],
@@ -161,7 +176,8 @@ Skąd każde pole (z WYNIKU kalkulatora, nie liczysz sam):
 |---|---|
 | `total_principal_pln` | `total_outstanding_pln` (brutto − wpłaty, bez przedawnionych) |
 | `total_compensation_pln` | `total_compensation_pln` |
-| `total_interest_pln` | `total_interest_pln` |
+| `total_interest_pln` | `total_interest_pln` (już po odliczeniu zapłaconych odsetek) |
+| `total_interest_paid_pln` | `total_interest_paid_pln` — OBOWIĄZKOWO, gdy > 0: z niego generator dopisuje w piśmie „po uwzględnieniu zapłaconych odsetek w kwocie X zł" |
 | `total_civil_interest_pln` | `total_civil_interest_pln` — OBOWIĄZKOWO, bez niego w piśmie „0,00 zł" |
 | `invoice_tiers` | `tiers` |
 
@@ -177,7 +193,8 @@ z `"prescription_status": "PRZEDAWNIONE"`** (nie ma ich w sumach):
 | `due_date` | `due_date` z Twojego `invoices.json` (surowy, z faktury) |
 | `payment_date` | `payment_date` z `invoices.json`; przy `payments`: data ostatniej wpłaty, gdy `outstanding_pln` = 0, a `null`, gdy coś zostało do zapłaty |
 | `delay_days` | `delay_days` |
-| `interest_pln` | `interest` |
+| `interest_pln` | `interest_outstanding` — odsetki DO ZAPŁATY (po odliczeniu not; bez not równe `interest`) |
+| `interest_paid_pln` | `interest_paid` — gdy > 0. Suma tej kolumny musi równać się `total_interest_paid_pln`, a suma `interest_pln` — `total_interest_pln`, inaczej `generate-demand` odmówi pisma |
 | `compensation_pln` | `compensation.comp_pln` |
 
 `cr_nip`/`d_nip` podawaj zawsze, gdy są w źródle — plus ręczna nazwa/adres jako
@@ -199,6 +216,8 @@ z JSON" → GUS nie odpowiedział, w piśmie są dane z JSON-a.
 - Liczba faktur + lista faktur odrzuconych w kroku 2a
 - Należność główna (jeśli > 0) — przy wpłatach częściowych: ile wpłacono, ile zostało
 - Rekompensaty, odsetki handlowe (art. 7), odsetki od rekompensaty (art. 481 § 2 KC)
+- Przy notach odsetkowych: odsetki handlowe naliczone, zapłacone (odliczone) i do zapłaty
+  oraz które noty przypisano do których faktur
 - Łącznie = należność główna + rekompensaty + odsetki handlowe + odsetki KC
 - Strategia i termin
 - Ostrzeżenia, każde WYRAŹNIE:
@@ -238,6 +257,9 @@ sugeruje inną.
 - Odsetki handlowe (art. 7 ust. 1): od dnia po terminie (po art. 115 KC) do
   dnia zapłaty każdej kwoty, a od niespłaconej reszty — do dziś. Stawka
   wyłącznie z tabeli obwieszczeń M.P. w kalkulatorze.
+- Odsetki zapłacone przed wezwaniem (noty odsetkowe) kalkulator odejmuje od
+  odsetek handlowych faktury, do której je przypisano; w piśmie kwota odsetek
+  jest po odliczeniu, z dopiskiem o zapłaconych odsetkach.
 - Odsetki ustawowe od rekompensaty (art. 481 § 2 KC, stawka KC, nie
   handlowa): od dnia po wymagalności rekompensaty (termin po art. 115 KC
   + 2 dni) do dnia wyliczenia.
@@ -250,6 +272,8 @@ sugeruje inną.
 - ⛔ NIE szukaj stóp NBP, kursów EUR ani danych firm w internecie
 - ⛔ NIE rozbijaj jednej faktury na kilka pozycji (wpłaty → `payments`)
 - ⛔ NIE bierz do wezwania faktur z `delay_days: 0`
+- ⛔ NIE pomniejszaj ręcznie `interest_pln` ani `total_interest_pln` — zapłacone
+  noty odsetkowe podajesz w `interest_paid_pln`, odlicza kalkulator
 - ⛔ NIE pomijaj `total_civil_interest_pln` ani `cr_nip`/`d_nip`, gdy są dostępne
 - ⛔ NIE dopisuj `debtor_type: "private"` bez ustalenia radcy
 - NIE twórz template, NIE szukaj plików na dysku (sandbox)
