@@ -737,9 +737,26 @@ def _payment_tranches(
     return tranches, paid
 
 
-def _validate_interest_paid(interest_paid: Decimal) -> Decimal:
-    """Odsetki zapłacone przed wezwaniem (noty odsetkowe) — kwota w groszach, ≥ 0."""
-    interest_paid = Decimal(str(interest_paid))
+def _validate_interest_paid(interest_paid) -> Decimal:
+    """Odsetki zapłacone przed wezwaniem (noty odsetkowe) — kwota w groszach, ≥ 0.
+
+    None = brak noty (0). Pusty napis, `False`, NaN czy tekst to błąd, nie zero —
+    po cichu przyjęte 0 dałoby wezwanie o odsetki już zapłacone.
+    """
+    if interest_paid is None:
+        return Decimal("0")
+    try:
+        if isinstance(interest_paid, bool):
+            raise TypeError
+        value = Decimal(str(interest_paid))
+        if not value.is_finite():
+            raise ValueError
+    except (ValueError, TypeError, ArithmeticError):
+        raise ValueError(
+            f"Zapłacone odsetki: nieczytelna kwota {interest_paid!r} "
+            "(oczekiwana liczba, np. 340.51)"
+        ) from None
+    interest_paid = value
     if interest_paid < 0:
         raise ValueError(
             f"Zapłacone odsetki nie mogą być ujemne, jest {interest_paid}"
@@ -760,7 +777,7 @@ def calculate_invoice(
     cutoff_date: Optional[date] = None,
     debtor_type: DebtorType = DebtorType.PRIVATE,
     payments: Optional[list[dict]] = None,
-    interest_paid: Decimal = Decimal("0"),
+    interest_paid: Optional[Decimal] = None,
 ) -> dict:
     """
     Pełna kalkulacja dla jednej faktury: rekompensata + odsetki handlowe
@@ -781,7 +798,7 @@ def calculate_invoice(
             (także pusta) = niespłacona reszta niesie odsetki do payment_date.
             Rekompensata zostaje JEDNA, z progu pełnej kwoty brutto.
         interest_paid: odsetki handlowe tej faktury zapłacone przed wezwaniem
-            (noty odsetkowe), domyślnie 0. Przypisanie noty do faktur robi
+            (noty odsetkowe), None = 0. Przypisanie noty do faktur robi
             użytkownik — kalkulator tylko odlicza. Więcej niż naliczono =
             ValueError (nota przypisana do złej faktury albo liczona inaczej);
             wyjątek: faktura PRZEDAWNIONA, która i tak wypada z roszczenia.
@@ -954,7 +971,7 @@ def calculate_batch(
             cutoff_date=cutoff_date,
             debtor_type=debtor_type,
             payments=inv.get("payments"),
-            interest_paid=inv.get("interest_paid_pln") or Decimal("0"),
+            interest_paid=inv.get("interest_paid_pln"),
         )
         calc["invoice_number"] = inv.get("invoice_number", "")
 

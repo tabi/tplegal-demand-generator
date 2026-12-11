@@ -472,35 +472,41 @@ def _require_table_matches_interest(data: dict, invoices_detail: list[dict]) -> 
 
     1. Suma `interest_paid_pln` z wierszy = `total_interest_paid_pln` (brak = 0) —
        inaczej zdanie o zapłaconych odsetkach mówiłoby co innego niż kalkulator.
-    2. Gdy coś zapłacono: suma kolumny „Odsetki" = `total_interest_pln`. Kolumna
-       pokazuje odsetki DO ZAPŁATY (`interest_outstanding`); przepisane
-       `interest` (naliczone) dałoby tabelę sprzeczną z kwotą odsetek w piśmie.
-       Bez zapłaconych odsetek obie wartości są równe, więc stare JSON-y
+    2. Suma kolumny „Odsetki" = `total_interest_pln` — sprawdzane, gdy KAŻDY
+       wiersz niesie `interest_pln`. Kolumna pokazuje odsetki DO ZAPŁATY
+       (`interest_outstanding`); przepisane `interest` (naliczone) dałoby tabelę
+       sprzeczną z kwotą odsetek w piśmie — także wtedy, gdy oba pola
+       zapłaconych odsetek pominięto. Bez not `interest` = `interest_outstanding`,
+       a wynik kalkulatora sumuje się co do grosza, więc poprawne JSON-y
        przechodzą jak dotąd.
     """
     paid_rows = sum(
-        (Decimal(str(inv.get("interest_paid_pln") or 0)) for inv in invoices_detail),
+        (
+            _paid_amount(inv.get("interest_paid_pln"),
+                         f"interest_paid_pln ({inv.get('invoice_number', '?')})")
+            for inv in invoices_detail
+        ),
         Decimal("0"),
     )
     paid_total = _interest_paid_value(data)
-    if paid_rows.quantize(Decimal("0.01")) != paid_total.quantize(Decimal("0.01")):
+    if paid_rows != paid_total:
         raise ValueError(
             f"Suma interest_paid_pln w invoices_detail ({paid_rows}) ≠ "
             f"total_interest_paid_pln ({paid_total}) — przepisz oba pola z wyniku "
             "kalkulatora (interest_paid / total_interest_paid_pln)"
         )
-    if paid_total == 0:
+    if not all(inv.get("interest_pln") is not None for inv in invoices_detail):
         return
     column = sum(
-        (Decimal(str(inv.get("interest_pln", 0))) for inv in invoices_detail),
+        (Decimal(str(inv["interest_pln"])) for inv in invoices_detail),
         Decimal("0"),
     )
     interest = _money_value(data, "total_interest_pln")
     if column.quantize(Decimal("0.01")) != interest.quantize(Decimal("0.01")):
         raise ValueError(
             f"Suma kolumny „Odsetki” ({column}) ≠ total_interest_pln ({interest}) — "
-            "przy zapłaconych odsetkach interest_pln w wierszu to interest_outstanding "
-            "z wyniku kalkulatora (do zapłaty), nie interest (naliczone)"
+            "interest_pln w wierszu to interest_outstanding z wyniku kalkulatora "
+            "(do zapłaty, po odliczeniu not), nie interest (naliczone)"
         )
 
 
@@ -637,14 +643,33 @@ def _money_value(data: dict, key: str) -> Decimal:
     return Decimal(str(data.get(key, 0)))
 
 
+def _paid_amount(value, label: str) -> Decimal:
+    """Kwota odsetek zapłaconych z JSON-a: brak/null = 0, reszta musi być kwotą.
+
+    Pusty napis, `false`, NaN czy ułamek grosza to błąd, nie zero — po cichu
+    przyjęte 0 zgubiłoby zdanie o zapłaconych odsetkach, a NaN kończył się
+    tracebackiem zamiast komunikatu.
+    """
+    if value is None:
+        return Decimal("0")
+    try:
+        if isinstance(value, bool):
+            raise TypeError
+        paid = Decimal(str(value))
+        if not paid.is_finite():
+            raise ValueError
+    except (ValueError, TypeError, ArithmeticError):
+        raise ValueError(f"{label}: nieczytelna kwota {value!r}") from None
+    if paid < 0:
+        raise ValueError(f"{label} nie może być ujemne, jest {paid}")
+    if paid != paid.quantize(Decimal("0.01")):
+        raise ValueError(f"{label}: kwota {paid} nie jest w pełnych groszach")
+    return paid
+
+
 def _interest_paid_value(data: dict) -> Decimal:
     """`total_interest_paid_pln` — odsetki zapłacone przed wezwaniem; brak = 0."""
-    paid = Decimal(str(data.get("total_interest_paid_pln") or 0))
-    if paid < 0:
-        raise ValueError(
-            f"total_interest_paid_pln nie może być ujemne, jest {paid}"
-        )
-    return paid
+    return _paid_amount(data.get("total_interest_paid_pln"), "total_interest_paid_pln")
 
 
 def odsetki_zaplacone_zdanie(interest_paid_pln) -> str:

@@ -194,7 +194,7 @@ z `"prescription_status": "PRZEDAWNIONE"`** (nie ma ich w sumach):
 | `payment_date` | `payment_date` z `invoices.json`; przy `payments`: data ostatniej wpłaty, gdy `outstanding_pln` = 0, a `null`, gdy coś zostało do zapłaty |
 | `delay_days` | `delay_days` |
 | `interest_pln` | `interest_outstanding` — odsetki DO ZAPŁATY (po odliczeniu not; bez not równe `interest`) |
-| `interest_paid_pln` | `interest_paid` — gdy > 0. Suma tej kolumny musi równać się `total_interest_paid_pln`, a przy zapłaconych odsetkach suma `interest_pln` — `total_interest_pln`, inaczej `generate-demand` odmówi pisma |
+| `interest_paid_pln` | `interest_paid` — gdy > 0. Suma tej kolumny musi równać się `total_interest_paid_pln`, a suma `interest_pln` — `total_interest_pln`, inaczej `generate-demand` odmówi pisma |
 | `compensation_pln` | `compensation.comp_pln` |
 
 `cr_nip`/`d_nip` podawaj zawsze, gdy są w źródle — plus ręczna nazwa/adres jako

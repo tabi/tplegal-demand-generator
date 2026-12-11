@@ -24,6 +24,7 @@ Schemat JSON input:
 """
 
 import json
+import re
 import sys
 import argparse
 from datetime import date
@@ -190,6 +191,49 @@ def _parse_payments(raw_payments, i: int) -> list[dict]:
     return payments
 
 
+INTEREST_PAID_KEY = "interest_paid_pln"
+
+
+def _looks_like_interest_paid(key) -> bool:
+    """Klucz, pod którym ktoś najpewniej podał odsetki zapłacone (noty)."""
+    norm = re.sub(r"[^a-z]", "", str(key).lower())
+    return ("interest" in norm and "paid" in norm) or "odset" in norm
+
+
+def _require_readable_interest_paid_keys(payload) -> None:
+    """Zapłacone odsetki pod nazwą/w miejscu, których parser nie czyta = błąd.
+
+    Bliźniak _require_readable_debtor_type_keys: po cichu pominięta nota to
+    wezwanie o odsetki zapłacone drugi raz — dokładnie zgłoszony defekt. Wynik
+    kalkulatora nazywa pole `interest_paid`, wejście `interest_paid_pln`, więc
+    pomyłka nazwy jest realna.
+    """
+    if not isinstance(payload, dict):
+        return
+    for key in payload:
+        if _looks_like_interest_paid(key):
+            print(
+                f"ERROR: {key!r} na najwyższym poziomie JSON-a — zapłacone odsetki "
+                "podaj przy fakturze, do której przypisano notę odsetkową "
+                f'("{INTEREST_PAID_KEY}" w pozycji "invoices").',
+                file=sys.stderr,
+            )
+            sys.exit(1)
+    for i, inv in enumerate(payload.get("invoices") or []):
+        if not isinstance(inv, dict):
+            continue
+        for key in inv:
+            if key != INTEREST_PAID_KEY and _looks_like_interest_paid(key):
+                print(
+                    f"ERROR: Invoice #{i+1}: zapłacone odsetki pod nieczytanym kluczem "
+                    f'{key!r}. Kalkulator czyta wyłącznie "{INTEREST_PAID_KEY}" — popraw '
+                    "nazwę klucza, żeby odliczenie nie zostało po cichu pominięte. "
+                    "Jeśli to nie są odsetki zapłacone, usuń ten klucz.",
+                    file=sys.stderr,
+                )
+                sys.exit(1)
+
+
 def _parse_interest_paid(raw_value, i: int) -> Decimal:
     """Odsetki zapłacone przed wezwaniem (noty odsetkowe) z JSON-a; brak/null = 0.
 
@@ -270,6 +314,8 @@ def main():
         print("ERROR: No invoices found in JSON (expected 'invoices' array)", file=sys.stderr)
         sys.exit(1)
 
+    _require_readable_interest_paid_keys(raw)
+
     invoices = []
     for i, inv in enumerate(invoices_raw):
         errors = []
@@ -324,7 +370,7 @@ def main():
             "due_date": due_date,
             "payment_date": payment_date,
             "payments": payments,
-            "interest_paid_pln": _parse_interest_paid(inv.get("interest_paid_pln"), i),
+            "interest_paid_pln": _parse_interest_paid(inv.get(INTEREST_PAID_KEY), i),
         })
 
     # Parsuj lawsuit_date

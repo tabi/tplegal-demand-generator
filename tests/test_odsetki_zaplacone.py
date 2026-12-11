@@ -118,6 +118,11 @@ class TestCalculateInvoiceOdsetkiZaplacone:
         assert r["interest_outstanding"] == Decimal("0")
         assert r["total_pln"] == Decimal("0")
 
+    @pytest.mark.parametrize("wartosc", ["", False, "NaN", "abc"])
+    def test_nieczytelna_kwota_to_blad_a_nie_zero(self, _, wartosc):
+        with pytest.raises(ValueError, match="Zapłacone odsetki"):
+            calculate_invoice(GROSS, DUE, PAID, interest_paid=wartosc)
+
     def test_odliczenie_razem_z_wplatami_czesciowymi(self, _):
         r = calculate_invoice(
             GROSS, DUE, PAID,
@@ -240,6 +245,38 @@ class TestCliOdsetkiZaplacone:
         assert out == ""
         assert "interest_paid_pln" in err
 
+    @pytest.mark.parametrize("klucz", [
+        "interest_paid", "interestPaidPln", "interest-paid-pln", "odsetki_zaplacone",
+    ])
+    def test_zapłacone_odsetki_pod_nieczytanym_kluczem_to_blad(
+        self, tmp_path, monkeypatch, capsys, klucz,
+    ):
+        """Pominięty po cichu klucz = wezwanie o odsetki zapłacone drugi raz."""
+        code, out, err = self._run(tmp_path, monkeypatch, capsys, [
+            self._inv(**{klucz: 340.51}),
+        ])
+        assert code == 1
+        assert out == ""
+        assert klucz in err and "interest_paid_pln" in err
+
+    def test_zapłacone_odsetki_na_najwyzszym_poziomie_to_blad(
+        self, tmp_path, monkeypatch, capsys,
+    ):
+        import demand_generator.calc_cli as calc_cli
+
+        json_file = tmp_path / "invoices.json"
+        json_file.write_text(json.dumps({
+            "invoices": [self._inv()], "debtor_type": "private",
+            "total_interest_paid_pln": 340.51,
+        }), encoding="utf-8")
+        monkeypatch.setattr("demand_generator.calc.get_nbp_eur_rate", lambda d: EUR)
+        monkeypatch.setattr("sys.argv", ["calc-rekompensa", "--json", str(json_file)])
+        with pytest.raises(SystemExit) as e:
+            calc_cli.main()
+        err = capsys.readouterr().err
+        assert e.value.code == 1
+        assert "total_interest_paid_pln" in err and "przy fakturze" in err
+
 
 # ═══════════════════════════════════════════════════════════════════════
 # Generator — pismo
@@ -330,6 +367,41 @@ class TestPismoOdsetkiZaplacone:
             row["interest_pln"] = naliczone
         out = tmp_path / "w.docx"
         with pytest.raises(ValueError, match="Odsetki"):
+            fill_template_from_dict(DEFAULT_TEMPLATE, out, data)
+        assert not out.exists()
+
+    def test_tabela_z_naliczonych_przy_pominietych_polach_zaplaconych_to_blad(self, tmp_path):
+        """Asystent pominął oba pola zapłaconych odsetek i przepisał `interest`
+        (naliczone 589,30) do wierszy, a `total_interest_pln` (178,00) do pkt 3 —
+        pismo byłoby wewnętrznie sprzeczne, choć zapłaconych „nie ma”."""
+        data = _data()
+        del data["total_interest_paid_pln"]
+        for row, naliczone in zip(data["invoices_detail"], [340.51, 67.90, 2.89, 178.00]):
+            del row["interest_paid_pln"]
+            row["interest_pln"] = naliczone
+        out = tmp_path / "w.docx"
+        with pytest.raises(ValueError, match="Odsetki"):
+            fill_template_from_dict(DEFAULT_TEMPLATE, out, data)
+        assert not out.exists()
+
+    @pytest.mark.parametrize("wartosc", ["", False, "NaN", "abc", 0.004, 10.005])
+    def test_nieczytelna_suma_zaplaconych_to_blad(self, tmp_path, wartosc):
+        data = _data(total_interest_paid_pln=wartosc, invoices_detail=None)
+        out = tmp_path / "w.docx"
+        with pytest.raises(ValueError, match="total_interest_paid_pln"):
+            fill_template_from_dict(DEFAULT_TEMPLATE, out, data)
+        assert not out.exists()
+
+    def test_ujemny_wiersz_znoszacy_sie_w_sumie_to_blad(self, tmp_path):
+        """+10 i −10 dają sumę 0 = total — kontrola sum sama tego nie złapie."""
+        data = _data(total_interest_paid_pln=0, total_interest_pln=178.00)
+        rows = data["invoices_detail"]
+        for row in rows:
+            row["interest_paid_pln"] = 0
+        rows[0]["interest_paid_pln"] = 10.00
+        rows[1]["interest_paid_pln"] = -10.00
+        out = tmp_path / "w.docx"
+        with pytest.raises(ValueError, match="ujemn"):
             fill_template_from_dict(DEFAULT_TEMPLATE, out, data)
         assert not out.exists()
 
