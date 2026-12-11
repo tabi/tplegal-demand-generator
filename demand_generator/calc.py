@@ -737,6 +737,21 @@ def _payment_tranches(
     return tranches, paid
 
 
+def _validate_interest_paid(interest_paid: Decimal) -> Decimal:
+    """Odsetki zapłacone przed wezwaniem (noty odsetkowe) — kwota w groszach, ≥ 0."""
+    interest_paid = Decimal(str(interest_paid))
+    if interest_paid < 0:
+        raise ValueError(
+            f"Zapłacone odsetki nie mogą być ujemne, jest {interest_paid}"
+        )
+    if interest_paid != interest_paid.quantize(Decimal("0.01")):
+        raise ValueError(
+            f"Zapłacone odsetki {interest_paid} — kwota musi być w pełnych groszach "
+            "(najwyżej 2 miejsca po przecinku)"
+        )
+    return interest_paid
+
+
 def calculate_invoice(
     gross: Decimal,
     due_date: date,
@@ -745,6 +760,7 @@ def calculate_invoice(
     cutoff_date: Optional[date] = None,
     debtor_type: DebtorType = DebtorType.PRIVATE,
     payments: Optional[list[dict]] = None,
+    interest_paid: Decimal = Decimal("0"),
 ) -> dict:
     """
     Pełna kalkulacja dla jednej faktury: rekompensata + odsetki handlowe
@@ -764,14 +780,21 @@ def calculate_invoice(
             None = całość zapłacona w payment_date (stary kontrakt). Lista
             (także pusta) = niespłacona reszta niesie odsetki do payment_date.
             Rekompensata zostaje JEDNA, z progu pełnej kwoty brutto.
+        interest_paid: odsetki handlowe tej faktury zapłacone przed wezwaniem
+            (noty odsetkowe), domyślnie 0. Przypisanie noty do faktur robi
+            użytkownik — kalkulator tylko odlicza. Więcej niż naliczono =
+            ValueError (nota przypisana do złej faktury albo liczona inaczej);
+            wyjątek: faktura PRZEDAWNIONA, która i tak wypada z roszczenia.
 
     Returns:
         {
             "compensation": {...},          # z calculate_compensation
-            "interest": Decimal,            # kwota odsetek handlowych PLN (art. 7)
-            "interest_detailed": {...},     # podokresy wszystkich transz
+            "interest": Decimal,            # odsetki handlowe NALICZONE PLN (art. 7)
+            "interest_paid": Decimal,       # odsetki zapłacone przed wezwaniem
+            "interest_outstanding": Decimal,  # odsetki do zapłaty = interest − interest_paid
+            "interest_detailed": {...},     # podokresy wszystkich transz (naliczone)
             "civil_interest": Decimal,      # odsetki KC od rekompensaty (art. 481 § 2)
-            "total_pln": Decimal,           # compensation_pln + interest (BEZ civil_interest)
+            "total_pln": Decimal,           # compensation_pln + interest_outstanding (BEZ civil_interest)
             "prescription_status": str,     # NIEPRZEDAWNIONE / CZESCIOWE / PRZEDAWNIONE
             "prescribed_days": int,
             "delay_days": int,              # do ostatniej wpłaty, a przy reszcie — do payment_date
@@ -783,6 +806,7 @@ def calculate_invoice(
     due_date = compute_effective_due_date(due_date)
     tranches, paid = _payment_tranches(gross, payment_date, payments)
     last_day = max(end for _, end in tranches)
+    interest_paid = _validate_interest_paid(interest_paid)
 
     result = {
         "delay_days": max(0, (last_day - due_date).days),
@@ -790,6 +814,7 @@ def calculate_invoice(
         "prescribed_days": 0,
         "paid_pln": paid,
         "outstanding_pln": gross - paid,
+        "interest_paid": interest_paid,
     }
 
     # Rekompensata
@@ -803,6 +828,7 @@ def calculate_invoice(
         result["compensation"]["comp_eur"] = Decimal("0")
         result["compensation"]["comp_pln"] = Decimal("0")
         result["interest"] = Decimal("0")
+        result["interest_outstanding"] = Decimal("0")
         result["interest_detailed"] = {"total": Decimal("0"), "periods": []}
         result["civil_interest"] = Decimal("0")
         result["total_pln"] = Decimal("0")
@@ -838,6 +864,18 @@ def calculate_invoice(
     result["interest_detailed"] = detailed
     result["interest"] = detailed["total"]
 
+    # Odsetki zapłacone przed wezwaniem (noty odsetkowe). Nadpłata nie zeruje się
+    # po cichu: zapłacono więcej, niż wynosi roszczenie, więc nota jest przypisana
+    # do złej faktury albo liczona inaczej niż tu — to rozstrzyga użytkownik.
+    if interest_paid > result["interest"]:
+        raise ValueError(
+            f"Zapłacone odsetki {interest_paid} przekraczają odsetki naliczone "
+            f"{result['interest']} — nota odsetkowa przypisana do złej faktury albo "
+            "liczona do innego dnia lub inną metodą. Przypisanie not do faktur "
+            "ustala użytkownik; nie zmniejszaj kwoty na oko."
+        )
+    result["interest_outstanding"] = result["interest"] - interest_paid
+
     # Odsetki KC od rekompensaty (art. 481 § 2) — od termin_efektywny+2 do cutoff.
     # UWAGA: civil_interest jest OSOBNYM polem. total_pln zachowuje starą
     # semantykę (comp + interest handlowe) — żeby nie łamać existing callerów.
@@ -846,7 +884,7 @@ def calculate_invoice(
         result["compensation"]["comp_pln"], due_date, cutoff_date
     )
 
-    result["total_pln"] = result["compensation"]["comp_pln"] + result["interest"]
+    result["total_pln"] = result["compensation"]["comp_pln"] + result["interest_outstanding"]
 
     return result
 
@@ -868,6 +906,8 @@ def calculate_batch(
             - payment_date (date): data zapłaty
             - invoice_number (str, optional): numer faktury
             - payments (list, optional): wpłaty częściowe — patrz calculate_invoice
+            - interest_paid_pln (Decimal, optional): odsetki zapłacone przed
+              wezwaniem (noty odsetkowe) — patrz calculate_invoice
         lawsuit_date: planowana data pozwu
         cutoff_date: dzień naliczania odsetek KC od rekompensaty
             (None = date.today())
@@ -878,7 +918,8 @@ def calculate_batch(
             "invoices": [calculate_invoice result per invoice + invoice_number],
             "total_compensation_eur": Decimal,
             "total_compensation_pln": Decimal,
-            "total_interest_pln": Decimal,          # odsetki handlowe (art. 7)
+            "total_interest_pln": Decimal,          # odsetki handlowe (art. 7) DO ZAPŁATY — po odliczeniu zapłaconych
+            "total_interest_paid_pln": Decimal,     # odsetki handlowe zapłacone przed wezwaniem (bez przedawnionych)
             "total_civil_interest_pln": Decimal,    # odsetki KC od rekompensaty (art. 481 § 2)
             "total_outstanding_pln": Decimal,       # należność główna: brutto − wpłaty (bez przedawnionych)
             "total_claim_pln": Decimal,             # compensation + interest handlowe (BEZ civil)
@@ -897,6 +938,7 @@ def calculate_batch(
     total_comp_eur = Decimal("0")
     total_comp_pln = Decimal("0")
     total_interest = Decimal("0")
+    total_interest_paid = Decimal("0")
     total_civil_interest = Decimal("0")
     total_outstanding = Decimal("0")
     prescribed_count = 0
@@ -912,6 +954,7 @@ def calculate_batch(
             cutoff_date=cutoff_date,
             debtor_type=debtor_type,
             payments=inv.get("payments"),
+            interest_paid=inv.get("interest_paid_pln") or Decimal("0"),
         )
         calc["invoice_number"] = inv.get("invoice_number", "")
 
@@ -921,7 +964,8 @@ def calculate_batch(
             total_outstanding += calc["outstanding_pln"]
             total_comp_eur += calc["compensation"]["comp_eur"]
             total_comp_pln += calc["compensation"]["comp_pln"]
-            total_interest += calc["interest"]
+            total_interest += calc["interest_outstanding"]
+            total_interest_paid += calc["interest_paid"]
             total_civil_interest += calc["civil_interest"]
             tiers.add(calc["compensation"]["tier"])
 
@@ -932,7 +976,8 @@ def calculate_batch(
 
     # total_claim_pln / wps zachowują starą semantykę (comp + odsetki handlowe),
     # żeby nie łamać testów i existing readerów. Odsetki KC są OSOBNO
-    # w total_civil_interest_pln; sumę z nimi robi caller.
+    # w total_civil_interest_pln; sumę z nimi robi caller. Odsetki handlowe
+    # wchodzą PO odliczeniu zapłaconych — zapłacona nota nie jest roszczeniem.
     total_claim = total_comp_pln + total_interest
     wps = total_claim
 
@@ -941,6 +986,7 @@ def calculate_batch(
         "total_compensation_eur": total_comp_eur,
         "total_compensation_pln": total_comp_pln.quantize(Decimal("0.01")),
         "total_interest_pln": total_interest.quantize(Decimal("0.01")),
+        "total_interest_paid_pln": total_interest_paid.quantize(Decimal("0.01")),
         "total_civil_interest_pln": total_civil_interest.quantize(Decimal("0.01")),
         "total_outstanding_pln": total_outstanding.quantize(Decimal("0.01")),
         "total_claim_pln": total_claim.quantize(Decimal("0.01")),

@@ -467,6 +467,43 @@ def _require_table_matches_principal(data: dict, invoices_detail: list[dict]) ->
         )
 
 
+def _require_table_matches_interest(data: dict, invoices_detail: list[dict]) -> None:
+    """Odsetki zapłacone (noty odsetkowe): wiersze tabeli = kwoty z pisma.
+
+    1. Suma `interest_paid_pln` z wierszy = `total_interest_paid_pln` (brak = 0) —
+       inaczej zdanie o zapłaconych odsetkach mówiłoby co innego niż kalkulator.
+    2. Gdy coś zapłacono: suma kolumny „Odsetki" = `total_interest_pln`. Kolumna
+       pokazuje odsetki DO ZAPŁATY (`interest_outstanding`); przepisane
+       `interest` (naliczone) dałoby tabelę sprzeczną z kwotą odsetek w piśmie.
+       Bez zapłaconych odsetek obie wartości są równe, więc stare JSON-y
+       przechodzą jak dotąd.
+    """
+    paid_rows = sum(
+        (Decimal(str(inv.get("interest_paid_pln") or 0)) for inv in invoices_detail),
+        Decimal("0"),
+    )
+    paid_total = _interest_paid_value(data)
+    if paid_rows.quantize(Decimal("0.01")) != paid_total.quantize(Decimal("0.01")):
+        raise ValueError(
+            f"Suma interest_paid_pln w invoices_detail ({paid_rows}) ≠ "
+            f"total_interest_paid_pln ({paid_total}) — przepisz oba pola z wyniku "
+            "kalkulatora (interest_paid / total_interest_paid_pln)"
+        )
+    if paid_total == 0:
+        return
+    column = sum(
+        (Decimal(str(inv.get("interest_pln", 0))) for inv in invoices_detail),
+        Decimal("0"),
+    )
+    interest = _money_value(data, "total_interest_pln")
+    if column.quantize(Decimal("0.01")) != interest.quantize(Decimal("0.01")):
+        raise ValueError(
+            f"Suma kolumny „Odsetki” ({column}) ≠ total_interest_pln ({interest}) — "
+            "przy zapłaconych odsetkach interest_pln w wierszu to interest_outstanding "
+            "z wyniku kalkulatora (do zapłaty), nie interest (naliczone)"
+        )
+
+
 def build_invoice_table_xml(invoices_detail: list[dict]) -> str:
     """
     Build DOCX XML <w:tbl> for invoice table from invoices_detail list.
@@ -476,6 +513,8 @@ def build_invoice_table_xml(invoices_detail: list[dict]) -> str:
         delay_days, interest_pln, compensation_pln
         (od 0.8.2, opcjonalnie) outstanding_pln — reszta do zapłaty,
         payments — [{"date", "amount"}] wpłaty częściowe
+        (od 0.9.0, opcjonalnie) interest_paid_pln — odsetki zapłacone (noty);
+        kolumna „Odsetki" pokazuje wtedy interest_pln = odsetki DO ZAPŁATY
     Od 0.8.3 każda wpłata ma osobny wiersz, komórki faktury są scalone w pionie.
     """
     borders = ''.join(_border_attr(t) for t in
@@ -598,10 +637,34 @@ def _money_value(data: dict, key: str) -> Decimal:
     return Decimal(str(data.get(key, 0)))
 
 
+def _interest_paid_value(data: dict) -> Decimal:
+    """`total_interest_paid_pln` — odsetki zapłacone przed wezwaniem; brak = 0."""
+    paid = Decimal(str(data.get("total_interest_paid_pln") or 0))
+    if paid < 0:
+        raise ValueError(
+            f"total_interest_paid_pln nie może być ujemne, jest {paid}"
+        )
+    return paid
+
+
+def odsetki_zaplacone_zdanie(interest_paid_pln) -> str:
+    """Dopisek w punkcie o odsetkach handlowych — tylko gdy coś zapłacono.
+
+    Bez niego odliczenie not odsetkowych byłoby w piśmie niewidoczne, a w tabeli
+    przy fakturach z notą stałoby 0,00 zł bez słowa wyjaśnienia (zgłoszenie
+    z 11.12.2026).
+    """
+    paid = Decimal(str(interest_paid_pln))
+    if paid <= 0:
+        return ""
+    return f", po uwzględnieniu zapłaconych odsetek w kwocie {format_pln(paid)} zł"
+
+
 def _build_placeholders(data: dict, variant: dict, use_table: bool) -> dict[str, str]:
     principal_pln = _money_value(data, "total_principal_pln")
     total_pln = _money_value(data, "total_compensation_pln")
     interest_pln = _money_value(data, "total_interest_pln")
+    interest_paid_pln = _interest_paid_value(data)
     civil_interest_pln = _money_value(data, "total_civil_interest_pln")
     combined_pln = principal_pln + total_pln + interest_pln + civil_interest_pln
 
@@ -627,6 +690,7 @@ def _build_placeholders(data: dict, variant: dict, use_table: bool) -> dict[str,
         "{{KWOTA_GLOWNA_PLN}}": format_pln(principal_pln) if principal_pln > 0 else "0,00",
         "{{KWOTA_REKOMPENSATY_PLN}}": format_pln(total_pln),
         "{{KWOTA_ODSETKI_PLN}}": format_pln(interest_pln),
+        "{{ODSETKI_ZAPLACONE}}": odsetki_zaplacone_zdanie(interest_paid_pln),
         "{{KWOTA_ODSETKI_KC_PLN}}": format_pln(civil_interest_pln),
         "{{NUMER_RACHUNKU}}": format_bank_account(data.get("cr_bank")),
         "{{TERMIN_DNI}}": str(variant["deadline_days"]),
@@ -681,6 +745,15 @@ def _render_document_xml(content: bytes, data: dict, strategy: str, variant: dic
     invoices_detail = data.get("invoices_detail")
     if invoices_detail:
         _require_table_matches_principal(data, invoices_detail)
+        _require_table_matches_interest(data, invoices_detail)
+    # Własny szablon (--template) bez miejsca na dopisek przemilczałby odliczenie
+    # zapłaconych odsetek — pismo żądałoby kwoty po odliczeniu bez wyjaśnienia.
+    if _interest_paid_value(data) > 0 and b"{{ODSETKI_ZAPLACONE}}" not in content:
+        raise ValueError(
+            "Szablon nie ma placeholdera {{ODSETKI_ZAPLACONE}}, a są zapłacone "
+            "odsetki (total_interest_paid_pln > 0) — pismo przemilczałoby ich "
+            "odliczenie. Użyj szablonu wbudowanego w pakiet."
+        )
     placeholders = _build_placeholders(data, variant, use_table=bool(invoices_detail))
 
     content = _replace_placeholders(content, placeholders)
@@ -939,6 +1012,7 @@ def main():
     principal = Decimal(str(data.get("total_principal_pln", 0)))
     comp = Decimal(str(data.get("total_compensation_pln", 0)))
     interest = Decimal(str(data.get("total_interest_pln", 0)))
+    interest_paid = Decimal(str(data.get("total_interest_paid_pln") or 0))
     civil_interest = Decimal(str(data.get("total_civil_interest_pln", 0)))
     total = principal + comp + interest + civil_interest
     print(f"Wezwanie wygenerowane: {output}")
@@ -948,6 +1022,8 @@ def main():
         print(f"  Należność główna: {format_pln(principal)} PLN")
     print(f"  Rekompensaty: {format_pln(comp)} PLN")
     print(f"  Odsetki (art. 7): {format_pln(interest)} PLN")
+    if interest_paid > 0:
+        print(f"  Odsetki zapłacone przed wezwaniem (odliczone): {format_pln(interest_paid)} PLN")
     if civil_interest > 0:
         print(f"  Odsetki od rekompensaty (art. 481 § 2 KC): {format_pln(civil_interest)} PLN")
     print(f"  Łącznie: {format_pln(total)} PLN")
