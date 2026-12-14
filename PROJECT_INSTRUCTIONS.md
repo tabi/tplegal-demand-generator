@@ -66,6 +66,12 @@ szukaj plików na dysku, NIE podawaj `--template`.
   które odsetki dłużnik już zapłacił. Przypisz je do faktur i podaj
   w `interest_paid_pln`. Gdy nie da się jednoznacznie przypisać noty do faktur,
   zapytaj użytkownika.
+- **Faktury korygujące:** sprawdź w rozliczeniach korekty do faktur z wezwania.
+  Korekta nie jest osobną pozycją — zmienia fakturę pierwotną:
+  - korekta zmieniająca kwotę → `gross` = kwota brutto po korekcie (kwota
+    pierwotna plus/minus wszystkie korekty),
+  - korekta zmieniająca termin płatności → ZATRZYMAJ SIĘ i zapytaj
+    użytkownika, który termin przyjąć jako `due_date`.
 - **Radca prowadzący:** imię i nazwisko w dopełniaczu (domyślnie „Bartłomieja Przyniczkę")
 
 NIP-y aktywnie wyszukuj w czacie, fakturach, stopkach PDF, tabelach (10 cyfr,
