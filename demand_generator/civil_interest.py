@@ -1,7 +1,8 @@
 """
 Odsetki ustawowe za opoznienie od rekompensaty (art. 481 par. 2 KC).
 
-Modul reusable — niezalezny od calc.py i generator.py.
+Czesc SILNIKA WSPOLNEGO -- plik kopiowany bajt w bajt do tplegal-demand-generator,
+zasady w naglowku calc.py.
 Podstawa: wyrok SO Bialystok VII Ga 377/25 z 28.11.2025 (sedzia Pawel Hempel).
 """
 
@@ -15,7 +16,7 @@ from decimal import Decimal, ROUND_HALF_UP
 # Obwieszczenia Ministra Sprawiedliwosci (art. 481 par. 2^4 KC) maja charakter
 # deklaratoryjny -- informuja o stawce, nie sa jej zrodlem.
 #
-# Walidacja LEX: 2026-04-08 (Maciej Tabert) -- 9/10 obwieszczeń zlokalizowanych
+# Walidacja LEX: 2026-04-08 -- 9/10 obwieszczeń zlokalizowanych
 CIVIL_INTEREST_RATES = [
     (date(2022, 9, 8),  Decimal('12.25')),  # M.P. 2022 poz. 943  (obwieszczenie z 29.09.2022)
     (date(2023, 9, 7),  Decimal('11.50')),  # M.P. 2023 poz. 1061 (obwieszczenie z 27.09.2023)
@@ -37,15 +38,14 @@ CIVIL_INTEREST_RATES = [
 
 # Data ostatniej weryfikacji tej tabeli u zrodla (M.P. przez ISAP / LEX).
 #
-# Tabela jest ZDARZENIOWA, nie okresowa: brak nowego wpisu znaczy "stopa
-# referencyjna NBP sie nie zmienila", wiec niesienie ostatniej stawki w
-# przyszlosc jest POPRAWNE. To inaczej niz INTEREST_RATES w calc.py, gdzie
-# okresy sa domkniete przez art. 11b i luka = blad.
+# Tabela jest ZDARZENIOWA, nie okresowa: brak nowego wpisu znaczy „stopa
+# referencyjna NBP sie nie zmienila”, wiec niesienie ostatniej stawki w
+# przyszlosc jest POPRAWNE. To inaczej niz INTEREST_RATES w calc.py,
+# gdzie okresy sa domkniete przez art. 11b i luka = blad (UnknownRatePeriodError).
 #
 # Haczyk: poprawne niesienie jest nieodroznialne od tabeli przeterminowanej.
 # Dlatego naliczanie za dzien pozniejszy niz LAST_VERIFIED_DATE +
-# STALENESS_WARNING_DAYS ostrzega przez warnings.warn (stderr), zamiast
-# rzucac wyjatkiem.
+# STALENESS_WARNING_DAYS ostrzega przez warnings.warn, zamiast rzucac wyjatkiem.
 LAST_VERIFIED_DATE = date(2026, 7, 29)
 STALENESS_WARNING_DAYS = 180
 
@@ -60,8 +60,10 @@ def _get_rate_for_date(d: date) -> Decimal:
             break
     if rate is None:
         raise ValueError(
-            f"compensation_interest_start_date ({d}) przed zakresem tabeli stawek; "
-            f"rozszerz CIVIL_INTEREST_RATES o wczesniejsze stawki"
+            f"compensation_interest_start_date ({d}) przed zakresem tabeli stawek "
+            f"odsetek KC (zaczyna sie {CIVIL_INTEREST_RATES[0][0]}). Roszczenie z tak "
+            f"dawnego terminu jest zwykle przedawnione: sprawdz te fakture. Jesli ma "
+            f"zostac, trzeba rozszerzyc CIVIL_INTEREST_RATES o wczesniejsze stawki"
         )
     if d > LAST_VERIFIED_DATE + timedelta(days=STALENESS_WARNING_DAYS):
         warnings.warn(

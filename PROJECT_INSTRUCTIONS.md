@@ -313,7 +313,15 @@ opublikowane.
    stopy referencyjnej) i pilnuje tego test `test_rate_medical_o_dwa_punkty_nizsza`.
    Jeśli test padnie po Twojej edycji — przepisałeś którąś wartość z błędem.
 
-**Co zmienić:** plik `demand_generator/calc.py`, tabela `INTEREST_RATES`. Dopisz
+**Gdzie zmienić:** NIE w tym repozytorium. Silnik (`calc.py`, `civil_interest.py`,
+`dates.py`) jest tu kopią. Wiersz dopisuje się w repo `tplegal-tools`, w katalogu
+`rekompensa/calculator/`, a kopię robi uruchomiona tam komenda:
+
+    python3 -m rekompensa.calculator.sync_silnik --write
+
+Ręczna zmiana kopii wywala test `test_silnik.py`.
+
+**Co zmienić:** plik `calc.py`, tabela `INTEREST_RATES`. Dopisz
 na SAMYM KOŃCU listy jeden wiersz, kopiując format poprzedniego:
 
     {"from": "2027-01-01", "to": "2027-06-30", "rate": 12.34, "rate_medical": 10.34},  # M.P. 2026 poz. 1234
@@ -330,7 +338,7 @@ Trzy reguły, których nie wolno złamać:
   „stopa referencyjna NBP + 10 punktów" (dłużnik prywatny; pozostałe przypadki
   poza zakresem narzędzia) — pomyłka w stopie da błędne wezwania.
 
-**Odsetki KC** (plik `demand_generator/civil_interest.py`, tabela
+**Odsetki KC** (plik `civil_interest.py` w tym samym katalogu, tabela
 `CIVIL_INTEREST_RATES`) działają inaczej: zmieniają się w dniu decyzji RPP, a nie
 co pół roku. Tam dopisujesz wiersz tylko wtedy, gdy RPP zmieniła stopy — i za
 każdym razem, gdy to sprawdzasz, podnieś `LAST_VERIFIED_DATE` na dzień

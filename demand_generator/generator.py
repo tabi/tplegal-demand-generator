@@ -22,7 +22,7 @@ from pathlib import Path
 # Normalizacja nazw podmiotów — import z demand_utils (flat)
 # ---------------------------------------------------------------------------
 
-from demand_generator.calc import DebtorType  # noqa: E402
+from demand_generator.calc import OCENIONE_DEBTOR_TYPES, DebtorType  # noqa: E402
 from demand_generator.utils import (  # noqa: E402
     DEBTOR_TYPE_KEY,
     find_misspelled_debtor_type_keys,
@@ -601,10 +601,12 @@ def _require_private_debtor(data: dict) -> None:
 
     try:
         debtor_type = DebtorType(raw)
+        if debtor_type not in OCENIONE_DEBTOR_TYPES:
+            raise ValueError(raw)
     except ValueError:
         raise ValueError(
             f"nieznana wartość debtor_type={raw!r}. Dozwolone: "
-            f"{', '.join(t.value for t in DebtorType)}."
+            f"{', '.join(t.value for t in OCENIONE_DEBTOR_TYPES)}."
         )
 
     if debtor_type != DebtorType.PRIVATE:

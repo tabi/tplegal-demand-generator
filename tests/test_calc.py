@@ -317,21 +317,19 @@ class TestCalculateInterest:
         assert detailed["total"] == Decimal("7235.61")
         assert sum(p["amount"] for p in detailed["periods"]) == detailed["total"]
 
-    def test_rounding_divergence_between_both_functions(self):
-        """UWAGA — rozjazd WEWNĄTRZ modułu, świadomie zapięty testem.
+    def test_both_functions_round_the_same_way(self):
+        """Obie funkcje sumują kwoty zaokrąglone per podokres.
 
-        calculate_interest() sumuje kwoty surowe i zaokrągla RAZ na końcu, a
-        calculate_interest_detailed() sumuje kwoty już zaokrąglone per podokres.
-        Na tym samym wejściu daje to różnicę jednego grosza. Ścieżka produkcyjna
-        (calc-rekompensa -> calculate_batch -> ..._detailed) używa wariantu
-        sumującego zaokrąglone, więc to ON jest kanonem.
-
-        Ten test istnieje, żeby rozjazd był WIDOCZNY, a nie żeby go błogosławić —
-        do ujednolicenia razem z rekompensa-tools.
+        Do 0.9.0 calculate_interest() sumowała kwoty surowe i zaokrąglała RAZ na
+        końcu — tu dawała 7235.62, a przy dłuższych okresach różnicę do 3 groszy.
+        Ujednolicone przy przejściu na silnik wspólny z tplegal-tools (0.9.1).
         """
         args = (Decimal("100000"), date(2026, 1, 12), date(2026, 7, 20))
-        assert calculate_interest(*args) == Decimal("7235.62")
+        assert calculate_interest(*args) == Decimal("7235.61")
         assert calculate_interest_detailed(*args)["total"] == Decimal("7235.61")
+
+        args = (Decimal("114694.77"), date(2022, 2, 15), date(2026, 12, 27))
+        assert calculate_interest(*args) == calculate_interest_detailed(*args)["total"]
 
     def test_interest_start_override(self):
         """Override startu odsetek (kroczące przedawnienie)."""

@@ -32,7 +32,12 @@ from decimal import Decimal
 from pathlib import Path
 
 from demand_generator import __version__
-from demand_generator.calc import DebtorType, NBPRateUnavailableError, calculate_batch
+from demand_generator.calc import (
+    OCENIONE_DEBTOR_TYPES,
+    DebtorType,
+    NBPRateUnavailableError,
+    calculate_batch,
+)
 from demand_generator.check_rates import warn_if_stale
 from demand_generator.utils import (
     DEBTOR_TYPE_KEY,
@@ -45,7 +50,8 @@ from demand_generator.utils import (
 # podmiotu leczniczego). Do wersji 0.4.0 CLI go w ogóle nie przyjmowało: leciała
 # domyślna wartość PRIVATE, więc szpital liczył się po 13,75% zamiast 11,75%,
 # a bramka reżimu art. 8 w calc.py była nieosiągalna z linii komend.
-DEBTOR_TYPE_CHOICES = [t.value for t in DebtorType]
+# Bez `unclassified`: to stan rekordu w bazie toru A, a nie odpowiedź człowieka.
+DEBTOR_TYPE_CHOICES = [t.value for t in OCENIONE_DEBTOR_TYPES]
 
 # Brak statusu NIE jest błędem: cały dotychczasowy portfel jest prywatny, a twardy
 # stop unieważniłby każdy istniejący JSON. Ale cisza była właściwą przyczyną tej
@@ -110,7 +116,10 @@ def _parse_debtor_type(value, source: str) -> DebtorType:
     złośliwa: „publiczny" znaczy dokładnie odwrotność wartości domyślnej.
     """
     try:
-        return DebtorType(value)
+        debtor_type = DebtorType(value)
+        if debtor_type not in OCENIONE_DEBTOR_TYPES:
+            raise ValueError(value)
+        return debtor_type
     except (ValueError, TypeError):
         print(
             f"ERROR: nieznany debtor_type ({source}): {value!r}. Dozwolone: "
@@ -390,8 +399,13 @@ def main():
     # (_require_implemented_debtor_type) — CLI jej nie duplikuje, tylko zamienia
     # traceback na komunikat, z którego widać, co dalej.
     try:
+        # cutoff_date jawnie: bez niego silnik nie liczy odsetek KC od rekompensat,
+        # a wezwanie bez total_civil_interest_pln pokazuje „0,00 zł”.
         result = calculate_batch(
-            invoices, lawsuit_date=lawsuit_date, debtor_type=debtor_type
+            invoices,
+            lawsuit_date=lawsuit_date,
+            debtor_type=debtor_type,
+            cutoff_date=date.today(),
         )
     except NotImplementedError as e:
         print(f"⛔ Dłużnik publiczny ({debtor_type.value}): {e}", file=sys.stderr)
@@ -410,8 +424,8 @@ def main():
         print("   Spróbuj ponownie za kilka minut. Nie wpisuj kursu ręcznie.", file=sys.stderr)
         sys.exit(1)
     except ValueError as e:
-        # Wpłaty niespójne z fakturą (nadpłata, kwota ≤ 0) albo zapłacone odsetki
-        # ponad naliczone — nie ma bezpiecznej kwoty do wezwania, więc bez wyniku
+        # Wpłaty niespójne z fakturą (nadpłata, kwota ≤ 0), zapłacone odsetki ponad
+        # naliczone albo termin sprzed tabeli stawek KC — nie ma bezpiecznej kwoty do wezwania, więc bez wyniku
         # na stdout.
         print(f"ERROR: {e}", file=sys.stderr)
         sys.exit(1)
