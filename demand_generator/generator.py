@@ -210,7 +210,10 @@ def podstawa_odsetek(debtor_type=None) -> str:
         return "art. 7 ust. 1 powołanej ustawy"
 
     publiczne = {DebtorType.PUBLIC_NON_MEDICAL, DebtorType.PUBLIC_MEDICAL}
-    if DebtorType(debtor_type) in publiczne:
+    debtor_type = DebtorType(debtor_type)
+    if debtor_type not in OCENIONE_DEBTOR_TYPES:
+        raise ValueError(f"debtor_type={debtor_type.value}: dłużnik nieoceniony, brak podstawy odsetek")
+    if debtor_type in publiczne:
         return "art. 8 ust. 1 powołanej ustawy"
     return "art. 7 ust. 1 powołanej ustawy"
 
@@ -642,7 +645,11 @@ def _get_strategy_variant(strategy: str) -> dict:
 
 
 def _money_value(data: dict, key: str) -> Decimal:
-    return Decimal(str(data.get(key, 0)))
+    value = data.get(key, 0)
+    if value is None:
+        # Silnik zwraca None, gdy czegoś NIE liczył (np. odsetki KC bez cutoff_date).
+        raise ValueError(f"{key}: brak kwoty (null) — policz ją albo usuń pole")
+    return Decimal(str(value))
 
 
 def _paid_amount(value, label: str) -> Decimal:

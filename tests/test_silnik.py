@@ -20,9 +20,10 @@ from demand_generator.calc import (
     DebtorTypeNotClassifiedError,
     calculate_batch,
 )
-from demand_generator.generator import fill_template_from_dict
+from demand_generator.generator import _money_value, fill_template_from_dict, podstawa_odsetek
 
-PAKIET = Path(demand_generator.__file__).parent
+# Z położenia testu, nie z importu: sprawdzamy ten checkout, a nie zainstalowany pakiet.
+PAKIET = Path(__file__).resolve().parents[1] / "demand_generator"
 EUR = Decimal("4.30")
 
 
@@ -77,6 +78,9 @@ def test_bez_dnia_naliczania_odsetki_kc_sa_puste_a_nie_zerowe():
         ])
     assert wynik["total_civil_interest_pln"] is None
     assert wynik["invoices"][0]["civil_interest"] is None
+    # Pismo z takiego wyniku ma paść z komunikatem, a nie pokazać „0,00 zł”.
+    with pytest.raises(ValueError, match="total_civil_interest_pln"):
+        _money_value(wynik, "total_civil_interest_pln")
 
 
 def test_termin_sprzed_tabeli_stawek_kc_zatrzymuje_a_nie_daje_zera(tmp_path, monkeypatch, capsys):
@@ -109,5 +113,7 @@ def test_status_unclassified_nie_jest_odpowiedzia(tmp_path, monkeypatch, capsys)
         fill_template_from_dict(
             demand_generator.DEFAULT_TEMPLATE, tmp_path / "x.docx", {"debtor_type": "unclassified"}
         )
+    with pytest.raises(ValueError, match="nieoceniony"):
+        podstawa_odsetek("unclassified")
     with pytest.raises(DebtorTypeNotClassifiedError):
         calculate_batch([], debtor_type=DebtorType.UNCLASSIFIED)

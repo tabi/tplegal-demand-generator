@@ -199,15 +199,8 @@ for _r in INTEREST_RATES:
     _r["from_d"] = date.fromisoformat(_r["from"])
     _r["to_d"] = date.fromisoformat(_r["to"])
 
-# Wersja konwencji kalkulacji. tplegal-tools zapisuje ją przy wyliczonej kwocie
-# (cases.calc_version), żeby było wiadomo, jak powstała:
-#   1 = do 29.07.2026: zaokrąglanie sumy RAZ na końcu okresu oraz brak wiersza na
-#       II półrocze 2026 w INTEREST_RATES (cichy fallback na 14,00%).
-#   2 = od 29.07.2026: zaokrąglanie per podokres oraz pełna tabela stawek.
-#   3 = od 30.07.2026: korekta art. 115 KC nakładana WEWNĄTRZ kalkulatora, więc
-#       odsetki i delay_days liczone od terminu efektywnego (pierwszy dzień
-#       roboczy >= termin z faktury).
-# Dane historyczne NIE są przeliczane.
+# Wersja konwencji kalkulacji. Podnieś, gdy te same dane zaczynają dawać inną kwotę;
+# znaczenie numerów: rekompensa/README.md w tplegal-tools.
 CALC_VERSION = 3
 
 # Progi rekompensaty (art. 10 ust. 1)
@@ -247,7 +240,8 @@ def _unknown_rate_period_error(d: date) -> UnknownRatePeriodError:
         "i dopisz wiersz do INTEREST_RATES w rekompensa/calculator/calc.py "
         "(repo tplegal-tools), potem skopiuj silnik do tplegal-demand-generator. "
         "Instrukcja: rekompensa/README.md, sekcja „Aktualizacja stawek odsetek”. "
-        "Nie dopisuj stawki w zainstalowanym pakiecie."
+        "W zainstalowanym pakiecie niczego nie dopisuj — zgłoś brak stawki "
+        "osobie, która go wydaje."
     )
 
 

@@ -123,4 +123,4 @@ class TestWarnIfStale:
         assert code == EXIT_EXPIRED
         out = buf.getvalue()
         assert "PRZETERMINOWANA" in out
-        assert "demand_generator/calc.py" in out
+        assert "rekompensa/calculator/calc.py w repo tplegal-tools" in out
