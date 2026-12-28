@@ -679,10 +679,9 @@ def court_fee(wps: Decimal) -> Decimal:
     opłata stosunkowa 5% powyżej, a art. 21 każe zaokrąglić końcówkę W GÓRĘ
     do pełnego złotego.
 
-    Cytowany wcześniej t.j. Dz.U. 2024 poz. 959 ma w ISAP status wygaśnięcia.
-    Brzmienie art. 13 i art. 21 jest w obu tekstach identyczne, więc podmiana
-    jest porządkowa — żadna kwota się nie zmienia. Nowela Dz.U. 2026 poz. 346
-    rusza u.k.s.c., ale wchodzi w życie dopiero 30.09.2028.
+    Górny limit z ust. 2 to 100 000 zł od 23.09.2025 (Dz.U. 2025 poz. 1157; wcześniej
+    200 000 zł) — t.j. 2025 poz. 1228 tej noweli jeszcze nie zawiera. Nowela
+    Dz.U. 2026 poz. 346 rusza u.k.s.c., ale wchodzi w życie dopiero 30.09.2028.
     """
     wps = Decimal(str(wps))
     brackets = [
@@ -699,9 +698,9 @@ def court_fee(wps: Decimal) -> Decimal:
             return fee
 
     # > 20000: 5% WPS, zaokrąglone w górę do pełnego złotego (art. 21 u.k.s.c.),
-    # max 200 000
+    # max 100 000
     fee = (wps * Decimal("0.05")).quantize(Decimal("1"), rounding=ROUND_CEILING)
-    return min(fee, Decimal("200000"))
+    return min(fee, Decimal("100000"))
 
 
 def legal_representation_cost(wps: Decimal) -> Decimal:

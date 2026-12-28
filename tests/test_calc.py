@@ -631,10 +631,10 @@ class TestCourtFee:
         fee = court_fee(Decimal("100000"))
         assert fee == Decimal("5000")
 
-    def test_max_200000(self):
-        """Max opłata = 200 000 PLN."""
+    def test_max_100000(self):
+        """Max opłata = 100 000 PLN (art. 13 ust. 2 u.k.s.c. od 23.09.2025)."""
         fee = court_fee(Decimal("10000000"))
-        assert fee == Decimal("200000")
+        assert fee == Decimal("100000")
 
     def test_art_21_koncowka_zaokraglona_w_gore(self):
         """Art. 21 u.k.s.c.: „Końcówkę opłaty zaokrągla się w górę do pełnego złotego".
@@ -671,13 +671,13 @@ class TestCourtFee:
             wps += Decimal("0.01")
 
     def test_art_21_nie_przebija_maksimum(self):
-        """Zaokrąglanie w górę nie może przekroczyć limitu 200 000 zł.
+        """Zaokrąglanie w górę nie może przekroczyć limitu 100 000 zł.
 
-        Przy WPS 4 000 000,01 samo 5% daje 200 000,0005 — ROUND_CEILING podnosi
-        to do 200 001, więc limit musi zadziałać PO zaokrągleniu.
+        Przy WPS 2 000 000,01 samo 5% daje 100 000,0005 — ROUND_CEILING podnosi
+        to do 100 001, więc limit musi zadziałać PO zaokrągleniu.
         """
-        assert court_fee(Decimal("4000000.00")) == Decimal("200000")
-        assert court_fee(Decimal("4000000.01")) == Decimal("200000")
+        assert court_fee(Decimal("2000000.00")) == Decimal("100000")
+        assert court_fee(Decimal("2000000.01")) == Decimal("100000")
 
 
 class TestLegalRepresentationCost:
