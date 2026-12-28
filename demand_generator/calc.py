@@ -1,7 +1,15 @@
 #!/usr/bin/env python3
 """
-rekompensa.pl — Kalkulator rekompensat i odsetek handlowych
+rekompensa.pl — Kalkulator rekompensat i odsetek handlowych (SILNIK WSPÓLNY)
 Moduł reusable: importowany przez generator wezwań, generator pozwów, raport prospektowy.
+
+JEDEN SILNIK, DWA REPOZYTORIA. Ten plik jest bajt w bajt taki sam w:
+    - tplegal-tools              rekompensa/calculator/  — ŹRÓDŁO, tu się edytuje
+    - tplegal-demand-generator   demand_generator/       — KOPIA, nie edytuj ręcznie
+Tak samo civil_interest.py i dates.py. Kopię robi w tplegal-tools komenda
+`python3 -m rekompensa.calculator.sync_silnik --write`. Stąd dwie zasady: importy
+między tymi plikami są WZGLĘDNE, a komentarze nie zawierają niczego wewnętrznego
+(repozytorium z kopią jest publiczne).
 
 Podstawa prawna:
     - Art. 7 ust. 1 ustawy z 8.03.2013 o przeciwdziałaniu nadmiernym opóźnieniom
@@ -17,8 +25,16 @@ from decimal import Decimal, ROUND_CEILING, ROUND_HALF_UP
 from enum import Enum
 from typing import Optional
 
-import holidays
 import requests
+
+from .civil_interest import calculate_civil_interest
+# next_business_day nie jest używana w tym pliku, ale importują ją stąd inne moduły.
+# Bez noqa `ruff --fix` wytnie ją przy pierwszej edycji i zepsuje te importy.
+from .dates import (  # noqa: F401
+    compute_effective_due_date,
+    last_business_day_of_month,
+    next_business_day,
+)
 
 
 class DebtorType(str, Enum):
@@ -33,21 +49,48 @@ class DebtorType(str, Enum):
 
     Gmina jest więc PUBLIC_NON_MEDICAL: art. 8 ust. 1 + 10 p.p.
 
-    Bliźniak w torze A: rekompensa/calculator/calc.py (tplegal-tools), gdzie te
-    same wartości siedzą w enumie `debtor_type` w bazie. Klasyfikacja podmiotu to
-    OCENA PRAWNA — nie ustawiamy jej regexem po nazwie.
+    Te same wartości ma enum `debtor_type` w bazie tplegal-tools. Klasyfikacja
+    podmiotu to OCENA PRAWNA — nie ustawiamy jej regexem po nazwie.
+
+    UNCLASSIFIED to DEFAULT w bazie i odpowiednik NULL-a: „jeszcze nikt tego
+    podmiotu nie ocenił". Nie da się na nim nic policzyć i nie ma wartości, na którą
+    wolno się cofnąć. Wejścia, w których status podaje człowiek (CLI, JSON),
+    przyjmują tylko OCENIONE_DEBTOR_TYPES.
     """
 
+    UNCLASSIFIED = "unclassified"
     PRIVATE = "private"
     PUBLIC_NON_MEDICAL = "public_non_medical"
     PUBLIC_MEDICAL = "public_medical"
 
+
+# Statusy, które mogą paść jako odpowiedź na pytanie „kim jest dłużnik".
+OCENIONE_DEBTOR_TYPES = tuple(t for t in DebtorType if t is not DebtorType.UNCLASSIFIED)
 
 # Komunikat bramki reżimu art. 8 — patrz _require_implemented_debtor_type.
 ART8_NOT_IMPLEMENTED_MSG = (
     "reżim art. 8 niekompletny — brak limitu terminu z art. 8 ust. 2/4a, "
     "wymagana decyzja o dacie doręczenia"
 )
+
+# Komunikat bramki braku klasyfikacji — patrz DebtorTypeNotClassifiedError.
+UNCLASSIFIED_MSG = (
+    "brak klasyfikacji statusu dłużnika wg art. 4 pkt 3 — to ocena prawna, "
+    "nie ma wartości domyślnej; ustaw debtor_type po decyzji radcy "
+    "(w bazie: debtor_entities.debtor_type)"
+)
+
+
+class DebtorTypeNotClassifiedError(ValueError):
+    """Status dłużnika nieoceniony (UNCLASSIFIED albo brak wartości).
+
+    Osobny typ od NotImplementedError, bo to inna kategoria problemu: tam
+    BRAKUJE NAM IMPLEMENTACJI reżimu art. 8, tutaj BRAKUJE DANYCH o podmiocie.
+    Pierwsze naprawia się kodem, drugie decyzją prawną per podmiot.
+
+    Dziedziczy po ValueError, bo generatory traktują ValueError jako „dane
+    wejściowe nie pozwalają wygenerować pisma".
+    """
 
 
 def _require_implemented_debtor_type(debtor_type: "DebtorType") -> None:
@@ -63,7 +106,14 @@ def _require_implemented_debtor_type(debtor_type: "DebtorType") -> None:
     Bramka stoi na WEJŚCIACH liczących kwoty (calculate_interest / _detailed /
     calculate_invoice / calculate_batch). Sam lookup stawki (get_interest_rate)
     jej NIE ma — ma pozostać testowalny dla obu kolumn tabeli.
+
+    Brak klasyfikacji (UNCLASSIFIED lub None) zatrzymuje naliczanie tak samo,
+    ale własnym wyjątkiem — patrz DebtorTypeNotClassifiedError. Cichy fallback
+    na PRIVATE jest tu zakazany: zamienia brak danych w twierdzenie prawne,
+    którego nikt nie postawił.
     """
+    if debtor_type is None or debtor_type == DebtorType.UNCLASSIFIED:
+        raise DebtorTypeNotClassifiedError(UNCLASSIFIED_MSG)
     if debtor_type != DebtorType.PRIVATE:
         raise NotImplementedError(ART8_NOT_IMPLEMENTED_MSG)
 
@@ -89,6 +139,15 @@ class NBPRateUnavailableError(RuntimeError):
     """
 
 
+class PaymentsInconsistentError(ValueError):
+    """Wpłaty niespójne z fakturą: nadpłata albo kwota wpłaty <= 0.
+
+    Podklasa ValueError, więc kto łapie ValueError, łapie i to. Osobny typ jest dla
+    wołających, które zwykły ValueError tłumaczą jako brak stawki odsetek KC
+    i nadałyby tej sytuacji złą etykietę.
+    """
+
+
 # ═══════════════════════════════════════════════════════════════════════
 # STAŁE
 # ═══════════════════════════════════════════════════════════════════════
@@ -111,7 +170,8 @@ class NBPRateUnavailableError(RuntimeError):
 # "from" wyłącznie 01-01 albo 07-01, "to" wyłącznie 06-30 albo 12-31.
 #
 # UWAGA: wymaga manualnej aktualizacji dwa razy w roku (2 stycznia i 2 lipca).
-# Instrukcja krok po kroku: PROJECT_INSTRUCTIONS.md, sekcja "Aktualizacja stawek".
+# Wiersz dopisuje się TYLKO w tplegal-tools, potem sync_silnik --write kopiuje plik.
+# Instrukcja: rekompensa/README.md w tplegal-tools, „Aktualizacja stawek odsetek".
 INTEREST_RATES = [
     # Oba wiersze 2022 są TO_VERIFY — nie mają cytowanego obwieszczenia. Roszczenia
     # z 2022 r. są już przedawnione (art. 118 KC), więc nie blokują naliczania.
@@ -139,6 +199,10 @@ for _r in INTEREST_RATES:
     _r["from_d"] = date.fromisoformat(_r["from"])
     _r["to_d"] = date.fromisoformat(_r["to"])
 
+# Wersja konwencji kalkulacji. Podnieś, gdy te same dane zaczynają dawać inną kwotę;
+# znaczenie numerów: rekompensa/README.md w tplegal-tools.
+CALC_VERSION = 3
+
 # Progi rekompensaty (art. 10 ust. 1)
 # (próg_kwoty_brutto, rekompensata_eur)
 COMPENSATION_THRESHOLDS = [
@@ -154,49 +218,10 @@ TIER_LABELS = {
     Decimal("100"): "EUR_100",
 }
 
-# Polskie święta
-PL_HOLIDAYS = holidays.Poland()
-
 # Cache kursów NBP EUR/PLN
 _nbp_cache: dict[str, Decimal] = {}
 # Data tabeli NBP faktycznie użytej dla klucza z _nbp_cache (≠ klucz po 404)
 _nbp_rate_dates: dict[str, date] = {}
-
-
-# ═══════════════════════════════════════════════════════════════════════
-# DNI ROBOCZE
-# ═══════════════════════════════════════════════════════════════════════
-
-def next_business_day(d: date) -> date:
-    """Art. 115 KC: jeśli termin wypada w dzień wolny, przesuwa na następny roboczy.
-
-    IDEMPOTENTNA: wynik jest zawsze dniem roboczym, więc kolejne wywołanie zwraca
-    tę samą datę. Na tym stoi nakładanie korekty wewnątrz kalkulatora — wywołujący,
-    który skorygował termin sam, dostaje ten sam wynik.
-    """
-    while d.weekday() >= 5 or d in PL_HOLIDAYS:
-        d += timedelta(days=1)
-    return d
-
-
-def compute_effective_due_date(due: date) -> date:
-    """Termin płatności po korekcie art. 115 KC — alias czytelności intencji.
-
-    Bliźniak: rekompensa/dates.py w torze A (tplegal-tools).
-    """
-    return next_business_day(due)
-
-
-def last_business_day_of_month(year: int, month: int) -> date:
-    """Ostatni dzień roboczy danego miesiąca."""
-    if month == 12:
-        last_day = date(year + 1, 1, 1) - timedelta(days=1)
-    else:
-        last_day = date(year, month + 1, 1) - timedelta(days=1)
-
-    while last_day.weekday() >= 5 or last_day in PL_HOLIDAYS:
-        last_day -= timedelta(days=1)
-    return last_day
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -212,9 +237,11 @@ def _unknown_rate_period_error(d: date) -> UnknownRatePeriodError:
         f"(stawka {last['rate']:.2f}%). "
         "Co zrobić: pobierz z Monitora Polskiego obwieszczenie ministra właściwego "
         "do spraw gospodarki (art. 11c ustawy z 8.03.2013) obejmujące tę datę "
-        "i dopisz wiersz do INTEREST_RATES w demand_generator/calc.py. "
-        "Instrukcja krok po kroku: PROJECT_INSTRUCTIONS.md, sekcja "
-        "'Aktualizacja stawek'."
+        "i dopisz wiersz do INTEREST_RATES w rekompensa/calculator/calc.py "
+        "(repo tplegal-tools), potem skopiuj silnik do tplegal-demand-generator. "
+        "Instrukcja: rekompensa/README.md, sekcja „Aktualizacja stawek odsetek”. "
+        "W zainstalowanym pakiecie niczego nie dopisuj — zgłoś brak stawki "
+        "osobie, która go wydaje."
     )
 
 
@@ -331,9 +358,13 @@ def calculate_interest(
     if start_date > payment_date:
         return Decimal("0")
 
+    # Konwencja: zaokrąglenie na poziomie PODOKRESU, suma na końcu. Tabela odsetek
+    # w piśmie pokazuje kwotę per podokres, więc suma wierszy MUSI równać się kwocie
+    # łącznej. Sumowanie kwot surowych z jednym zaokrągleniem na końcu dawało różnicę
+    # do kilku groszy wobec calculate_interest_detailed.
     total = sum(
         (
-            period["raw_amount"]
+            period["amount"]
             for period in _iter_interest_periods(
                 gross, start_date, payment_date, debtor_type
             )
@@ -565,24 +596,19 @@ def calculate_civil_interest_for_invoice(
         cutoff_date: dzień naliczania do (None → date.today())
 
     Returns:
-        Decimal('0') gdy compensation_pln == 0, start >= cutoff_date,
-        lub gdy start jest przed zakresem tabeli CIVIL_INTEREST_RATES
-        (np. faktury sprzed 08.09.2022 — graceful fallback, bez raise).
+        Decimal('0') gdy compensation_pln == 0 albo start >= cutoff_date.
+
+    Raises:
+        ValueError: start przed początkiem CIVIL_INTEREST_RATES. Zero w tym miejscu
+            znaczyłoby „nic się nie należy", a prawda brzmi „nie znamy stawki".
     """
-    from demand_generator.civil_interest import calculate_civil_interest
     if cutoff_date is None:
         cutoff_date = date.today()
-    try:
-        return calculate_civil_interest(
-            amount_pln=compensation_pln,
-            start_date=compensation_interest_start_date(due_date),
-            end_date=cutoff_date,
-        )
-    except ValueError:
-        # start_date przed zakresem tabeli stawek — zwracamy 0 zamiast crashować
-        # batcha. Faktury pre-2022 nie powinny mieć civil interest w tym module;
-        # jeśli potrzebujesz, rozszerz CIVIL_INTEREST_RATES wstecz.
-        return Decimal("0")
+    return calculate_civil_interest(
+        amount_pln=compensation_pln,
+        start_date=compensation_interest_start_date(due_date),
+        end_date=cutoff_date,
+    )
 
 
 # ═══════════════════════════════════════════════════════════════════════
@@ -723,12 +749,12 @@ def _payment_tranches(
     for p in payments:
         amount = Decimal(str(p["amount"]))
         if amount <= 0:
-            raise ValueError(f"Wpłata musi być dodatnia, jest {amount} ({p['date']})")
+            raise PaymentsInconsistentError(f"Wpłata musi być dodatnia, jest {amount} ({p['date']})")
         tranches.append((amount, p["date"]))
         paid += amount
 
     if paid > gross:
-        raise ValueError(
+        raise PaymentsInconsistentError(
             f"Suma wpłat {paid} przekracza kwotę brutto faktury {gross} — "
             "nadpłata albo wpłata przypisana do złej faktury"
         )
@@ -774,9 +800,10 @@ def calculate_invoice(
     due_date: date,
     payment_date: date,
     lawsuit_date: Optional[date] = None,
-    cutoff_date: Optional[date] = None,
+    *,
     debtor_type: DebtorType = DebtorType.PRIVATE,
     payments: Optional[list[dict]] = None,
+    cutoff_date: Optional[date] = None,
     interest_paid: Optional[Decimal] = None,
 ) -> dict:
     """
@@ -790,8 +817,10 @@ def calculate_invoice(
             od terminu efektywnego
         payment_date: data zapłaty
         lawsuit_date: planowana data pozwu (None = bez filtra przedawnienia)
-        cutoff_date: dzień do którego liczymy odsetki KC od rekompensaty
-            (None = date.today())
+        cutoff_date: dzień do którego liczymy odsetki KC od rekompensaty.
+            None = NIE liczymy ich tutaj i civil_interest = None (nie zero):
+            generatory z bazą liczą je osobno, przez
+            calculate_civil_interest_for_invoice
         debtor_type: status dłużnika; != PRIVATE podnosi NotImplementedError
         payments: wpłaty częściowe [{"date": date, "amount": Decimal}, ...].
             None = całość zapłacona w payment_date (stary kontrakt). Lista
@@ -810,7 +839,7 @@ def calculate_invoice(
             "interest_paid": Decimal,       # odsetki zapłacone przed wezwaniem
             "interest_outstanding": Decimal,  # odsetki do zapłaty = interest − interest_paid
             "interest_detailed": {...},     # podokresy wszystkich transz (naliczone)
-            "civil_interest": Decimal,      # odsetki KC od rekompensaty (art. 481 § 2)
+            "civil_interest": Decimal | None,  # odsetki KC od rekompensaty (art. 481 § 2); None = bez cutoff_date (przedawniona: 0)
             "total_pln": Decimal,           # compensation_pln + interest_outstanding (BEZ civil_interest)
             "prescription_status": str,     # NIEPRZEDAWNIONE / CZESCIOWE / PRZEDAWNIONE
             "prescribed_days": int,
@@ -897,8 +926,10 @@ def calculate_invoice(
     # UWAGA: civil_interest jest OSOBNYM polem. total_pln zachowuje starą
     # semantykę (comp + interest handlowe) — żeby nie łamać existing callerów.
     # Sumę z odsetkami KC czytelnik robi sam: comp_pln + interest + civil_interest.
-    result["civil_interest"] = calculate_civil_interest_for_invoice(
-        result["compensation"]["comp_pln"], due_date, cutoff_date
+    result["civil_interest"] = None if cutoff_date is None else (
+        calculate_civil_interest_for_invoice(
+            result["compensation"]["comp_pln"], due_date, cutoff_date
+        )
     )
 
     result["total_pln"] = result["compensation"]["comp_pln"] + result["interest_outstanding"]
@@ -909,8 +940,9 @@ def calculate_invoice(
 def calculate_batch(
     invoices: list[dict],
     lawsuit_date: Optional[date] = None,
-    cutoff_date: Optional[date] = None,
+    *,
     debtor_type: DebtorType = DebtorType.PRIVATE,
+    cutoff_date: Optional[date] = None,
 ) -> dict:
     """
     Kalkulacja batcha faktur.
@@ -927,7 +959,7 @@ def calculate_batch(
               wezwaniem (noty odsetkowe) — patrz calculate_invoice
         lawsuit_date: planowana data pozwu
         cutoff_date: dzień naliczania odsetek KC od rekompensaty
-            (None = date.today())
+            (None = nie liczymy ich tutaj — patrz calculate_invoice)
         debtor_type: status dłużnika; != PRIVATE podnosi NotImplementedError
 
     Returns:
@@ -937,7 +969,7 @@ def calculate_batch(
             "total_compensation_pln": Decimal,
             "total_interest_pln": Decimal,          # odsetki handlowe (art. 7) DO ZAPŁATY — po odliczeniu zapłaconych
             "total_interest_paid_pln": Decimal,     # odsetki handlowe zapłacone przed wezwaniem (bez przedawnionych)
-            "total_civil_interest_pln": Decimal,    # odsetki KC od rekompensaty (art. 481 § 2)
+            "total_civil_interest_pln": Decimal | None,  # odsetki KC od rekompensaty (art. 481 § 2); None = bez cutoff_date
             "total_outstanding_pln": Decimal,       # należność główna: brutto − wpłaty (bez przedawnionych)
             "total_claim_pln": Decimal,             # compensation + interest handlowe (BEZ civil)
             "wps": Decimal,
@@ -983,7 +1015,8 @@ def calculate_batch(
             total_comp_pln += calc["compensation"]["comp_pln"]
             total_interest += calc["interest_outstanding"]
             total_interest_paid += calc["interest_paid"]
-            total_civil_interest += calc["civil_interest"]
+            if cutoff_date is not None:
+                total_civil_interest += calc["civil_interest"]
             tiers.add(calc["compensation"]["tier"])
 
             if calc["prescription_status"] == "CZESCIOWE_PRZEDAWNIENIE":
@@ -1004,7 +1037,9 @@ def calculate_batch(
         "total_compensation_pln": total_comp_pln.quantize(Decimal("0.01")),
         "total_interest_pln": total_interest.quantize(Decimal("0.01")),
         "total_interest_paid_pln": total_interest_paid.quantize(Decimal("0.01")),
-        "total_civil_interest_pln": total_civil_interest.quantize(Decimal("0.01")),
+        "total_civil_interest_pln": (
+            None if cutoff_date is None else total_civil_interest.quantize(Decimal("0.01"))
+        ),
         "total_outstanding_pln": total_outstanding.quantize(Decimal("0.01")),
         "total_claim_pln": total_claim.quantize(Decimal("0.01")),
         "wps": wps.quantize(Decimal("0.01")),

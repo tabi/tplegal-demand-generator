@@ -41,14 +41,18 @@ EXIT_OK = 0
 EXIT_WARN = 1
 EXIT_EXPIRED = 2
 
-_INSTRUKCJA = "PROJECT_INSTRUCTIONS.md, sekcja 'Aktualizacja stawek'"
+# Pliki silnika są tu kopią (test_silnik.py), więc „plik" wskazuje źródło.
+_INSTRUKCJA = (
+    "robi to właściciel narzędzia: PROJECT_INSTRUCTIONS.md, sekcja 'Aktualizacja "
+    "stawek'; w zainstalowanym pakiecie niczego nie dopisuj"
+)
 
 
 def _commercial_entry() -> dict:
     last = INTEREST_RATES[-1]
     return {
         "tabela": "INTEREST_RATES (odsetki handlowe, art. 7 ust. 1)",
-        "plik": "demand_generator/calc.py",
+        "plik": "rekompensa/calculator/calc.py w repo tplegal-tools",
         "ostatni_wpis": f"{last['from']} .. {last['to']}",
         "stawka": f"{last['rate']:.2f}%",
         "horyzont": last["to_d"],
@@ -60,7 +64,7 @@ def _civil_entry() -> dict:
     effective_date, rate = CIVIL_INTEREST_RATES[-1]
     return {
         "tabela": "CIVIL_INTEREST_RATES (odsetki KC, art. 481 § 2)",
-        "plik": "demand_generator/civil_interest.py",
+        "plik": "rekompensa/calculator/civil_interest.py w repo tplegal-tools",
         "ostatni_wpis": f"od {effective_date.isoformat()} (tabela zdarzeniowa, bez końca)",
         "stawka": f"{rate}%",
         "horyzont": LAST_VERIFIED_DATE + timedelta(days=STALENESS_WARNING_DAYS),
