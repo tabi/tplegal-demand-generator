@@ -111,6 +111,12 @@ class TestGetInterestRate:
         assert get_interest_rate(date(2026, 7, 1)) == 13.75
         assert get_interest_rate(date(2026, 12, 31)) == 13.75
 
+    def test_known_rate_h1_2027(self):
+        """M.P. 2026 poz. 1231 — 13,75% (podmiot leczniczy 11,75%) dla całego I półrocza 2027."""
+        for d in (date(2027, 1, 1), date(2027, 6, 30)):
+            assert get_interest_rate(d) == 13.75
+            assert get_interest_rate(d, DebtorType.PUBLIC_MEDICAL) == 11.75
+
     def test_rate_frozen_across_h1_2026(self):
         """Art. 11b: obniżka stopy NBP 5.03.2026 NIE zmienia stawki w półroczu."""
         assert get_interest_rate(date(2026, 3, 4)) == 14.00
