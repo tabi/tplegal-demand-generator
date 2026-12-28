@@ -192,6 +192,8 @@ INTEREST_RATES = [
     # stawki przepisane wprost z obwieszczenia — one potwierdzają inwariant
     # rate_medical == rate - 2,00 p.p. dla całej tabeli.
     {"from": "2026-07-01", "to": "2026-12-31", "rate": 13.75, "rate_medical": 11.75},  # M.P. 2026 poz. 642, ref 3.75
+    # Obwieszczenie Ministra Finansów i Gospodarki z 14.12.2026 (ogłoszone 16.12.2026).
+    {"from": "2027-01-01", "to": "2027-06-30", "rate": 13.75, "rate_medical": 11.75},  # M.P. 2026 poz. 1231, ref 3.75
 ]
 
 # Preparse dates

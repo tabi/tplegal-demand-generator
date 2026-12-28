@@ -46,7 +46,7 @@ CIVIL_INTEREST_RATES = [
 # Haczyk: poprawne niesienie jest nieodroznialne od tabeli przeterminowanej.
 # Dlatego naliczanie za dzien pozniejszy niz LAST_VERIFIED_DATE +
 # STALENESS_WARNING_DAYS ostrzega przez warnings.warn, zamiast rzucac wyjatkiem.
-LAST_VERIFIED_DATE = date(2026, 7, 29)
+LAST_VERIFIED_DATE = date(2026, 12, 28)
 STALENESS_WARNING_DAYS = 180
 
 
