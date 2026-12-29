@@ -97,7 +97,9 @@ class GUSClient:
         session.headers.update({
             "Content-Type": "application/soap+xml; charset=utf-8",
         })
-        transport = Transport(session=session, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
+        # `timeout` = wczytanie WSDL, `operation_timeout` = same zapytania (bez niego brak limitu)
+        limit = (CONNECT_TIMEOUT, READ_TIMEOUT)
+        transport = Transport(session=session, timeout=limit, operation_timeout=limit)
         settings = Settings(strict=False, xml_huge_tree=True)
 
         self.client = Client(wsdl=PROD_WSDL, transport=transport, settings=settings)
