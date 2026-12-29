@@ -8,6 +8,7 @@ from unittest.mock import patch
 import pytest
 
 from demand_generator.generator import _enrich_from_gus, MISSING_DATA_MARKER
+from demand_generator import gus_lookup
 from demand_generator.gus_lookup import (
     GUSLookupError,
     _format_gus_address,
@@ -211,3 +212,22 @@ def test_enrich_only_creditor_nip_debtor_manual():
     assert result["cr_street"] == "ul. GUS 1"
     assert result["debtor_name"] == "Ręcznie wpisany dłużnik"
     assert result["d_street"] == "ul. Z tekstu 5"
+
+
+# ---------------------------------------------------------------------------
+# Limit czasu zapytań
+# ---------------------------------------------------------------------------
+
+def test_limit_czasu_obejmuje_zapytania():
+    """Limit musi dojść do `session.post`, czyli do samych zapytań.
+
+    W zeep `timeout` dotyczy tylko wczytania WSDL, a zapytania ogranicza
+    `operation_timeout` (domyślnie None = bez limitu, generator wisiałby bez końca).
+    """
+    with patch.object(gus_lookup, "Client") as mock_client:
+        gus_lookup.GUSClient()
+    transport = mock_client.call_args.kwargs["transport"]
+
+    with patch.object(transport.session, "post") as mock_post:
+        transport.post("https://gus.example/svc", b"<x/>", {})
+    assert mock_post.call_args.kwargs["timeout"] == (10, 30)
